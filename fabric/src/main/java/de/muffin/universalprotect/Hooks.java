@@ -114,6 +114,13 @@ public final class Hooks {
                 p.getX(), p.getY(), p.getZ(), oldData, oldExtra, amount, meta));
     }
 
+    /** Writes a message sent from the dashboard into the normal log as a chat entry by "[Web] name" (lookups, activity, live chat). */
+    public void logWebChat(String from, String text) {
+        if (from == null || text == null) return;
+        if (!plugin.settings().opt("log.chat", "minecraft:overworld")) return;
+        emit("chat", Actor.of("[Web] " + from), Actions.CHAT, text, "minecraft:overworld", BlockPos.ZERO, null, null, 1, null);
+    }
+
     private void logAt(String type, Actor who, String action, String data, Level level, BlockPos p) {
         emit(type, who, action, data, Mc.key(level), p, null, null, 1, null);
     }
@@ -132,6 +139,30 @@ public final class Hooks {
     private void logPlaced(Actor who, Level level, BlockPos pos, BlockState old, BlockState neu) {
         if (neu.isAir()) return;
         emit("block", who, Actions.PLACED, Mc.stateString(neu), Mc.key(level), pos, Mc.stateString(old), null, 1, null);
+    }
+
+    private static boolean isAirState(String s) {
+        return s.equals(AIR) || s.startsWith("minecraft:cave_air") || s.startsWith("minecraft:void_air");
+    }
+
+    /** A block changed by WorldEdit. May be called from any thread. */
+    public void logWorldEdit(String name, String uuid, String[] worldIds, int x, int y, int z, String oldState, String newState) {
+        if (name == null || oldState == null || newState == null) return;
+        String world = null;
+        List<String> keys = Mc.worldKeys();
+        for (String id : worldIds) {
+            if (id == null) continue;
+            for (String k : keys) {
+                String path = k.contains(":") ? k.substring(k.indexOf(':') + 1) : k;
+                if (k.equalsIgnoreCase(id) || path.equalsIgnoreCase(id) || k.equalsIgnoreCase("minecraft:" + id)) { world = k; break; }
+            }
+            if (world != null) break;
+        }
+        if (world == null || !plugin.settings().opt("log.worldedit", world) || !plugin.settings().opt("log.block", world)) return;
+        Actor who = new Actor(name, uuid);
+        BlockPos pos = new BlockPos(x, y, z);
+        if (!isAirState(oldState)) emit("block", who, Actions.BROKE, oldState, world, pos, oldState, null, 1, "worldedit");
+        if (!isAirState(newState)) emit("block", who, Actions.PLACED, newState, world, pos, oldState, null, 1, "worldedit");
     }
 
     private void logChange(Actor who, String world, BlockPos pos, String oldState, String newState) {
@@ -193,7 +224,7 @@ public final class Hooks {
                 + w + " " + pos.getX() + " " + pos.getY() + " " + pos.getZ() + "'>" + pos.getX() + " " + pos.getY() + " " + pos.getZ() + "</click></hover>]</dark_gray>";
         for (UUID id : plugin.getAlertPlayers()) {
             ServerPlayer t = Mc.player(id);
-            if (t != null && Perm.has(t.createCommandSourceStack(), "universalprotect.admin")) t.sendSystemMessage(Mini.parse(text));
+            if (t != null && Perm.has(t.createCommandSourceStack(), "universalprotect.alerts")) t.sendSystemMessage(Mini.parse(text));
         }
     }
 
@@ -475,7 +506,8 @@ public final class Hooks {
     private void onJoin(ServerPlayer p) {
         db().playerSeen(p.getUUID(), Mc.name(p));
         plugin.rollback().applyPending(p);
-        if (Perm.has(p.createCommandSourceStack(), "universalprotect.admin") && !plugin.getAlertMuted().contains(p.getUUID())) plugin.getAlertPlayers().add(p.getUUID());
+        if (Perm.has(p.createCommandSourceStack(), "universalprotect.alerts") && !plugin.getAlertMuted().contains(p.getUUID())) plugin.getAlertPlayers().add(p.getUUID());
+        WebAgent.nudge();
         if (on("log.sessions", p.level())) logAt("session", Actor.of(p), Actions.JOIN, "Login", p.level(), p.blockPosition());
     }
 
@@ -485,6 +517,7 @@ public final class Hooks {
         plugin.getInspectingPlayers().remove(p.getUUID());
         plugin.getAlertPlayers().remove(p.getUUID());
         if (plugin.network() != null) plugin.network().forget(p.getUUID());
+        WebAgent.nudge();
         if (on("log.sessions", p.level())) logAt("session", Actor.of(p), Actions.QUIT, "Logout", p.level(), p.blockPosition());
     }
 

@@ -18,6 +18,8 @@ public final class Query {
     public long since;
     public long until;
     public int radius = -1;
+    /** An area on x and z (minX, minZ, maxX, maxZ), in addition to the radius; null = none. */
+    public int[] box;
     public List<String> worlds = List.of();
     public int x, y, z;
     public int page = 1;
@@ -35,6 +37,7 @@ public final class Query {
         q.type = type; q.users = users; q.excludeUsers = excludeUsers; q.actions = actions; q.rawAction = rawAction;
         q.since = since; q.until = until; q.radius = radius; q.worlds = worlds; q.x = x; q.y = y; q.z = z;
         q.page = page; q.lines = lines; q.include = include; q.exclude = exclude;
+        q.box = box;
         q.filterInclude = filterInclude; q.filterExclude = filterExclude; q.tags = tags;
         return q;
     }

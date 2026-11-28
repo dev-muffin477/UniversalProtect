@@ -15,7 +15,7 @@ import net.minecraft.world.level.block.state.BlockState;
 import java.sql.SQLException;
 import java.util.*;
 
-public final class RollbackEngine {
+public final class RollbackEngine implements WebRollback.Port {
     private static final String AIR = "minecraft:air";
     private static final int PREVIEW_TOP = 8;
     private static final int RECON_MAX = 300;
@@ -56,6 +56,13 @@ public final class RollbackEngine {
         final List<InvOp> inventories = new ArrayList<>();
         final List<Op> recon = new ArrayList<>();
         final List<Long> rowIds = new ArrayList<>();
+        // only filled for runs and previews of the dashboard (web = true)
+        boolean web, truncated;
+        final List<Object> rowRefs = new ArrayList<>();
+        final Map<String, String> expected = new HashMap<>();
+        final Map<String, String> who = new HashMap<>();
+        final Map<String, Integer> byPlayer = new HashMap<>();
+        final Map<String, Object[]> multi = new LinkedHashMap<>();
         int rows, blockRows, containerRows, entityRows, inventoryRows;
 
         Plan(boolean restore, Query query) { this.restore = restore; this.query = query; }
@@ -175,7 +182,10 @@ public final class RollbackEngine {
         runUndo(sender, u);
     }
 
-    private Plan buildPlan(Query q, boolean restore) throws SQLException {
+    private Plan buildPlan(Query q, boolean restore) throws SQLException { return buildPlan(q, restore, 0); }
+
+    /** limit > 0: a plan for the dashboard with at most that many log entries (the newest first for a rollback), plus what the dashboard needs to show. */
+    private Plan buildPlan(Query q, boolean restore, int limit) throws SQLException {
         Set<String> acts = new LinkedHashSet<>();
         if (q.actions == null) acts.addAll(Actions.ROLLBACKABLE);
         else for (String a : q.actions) if (Actions.ROLLBACKABLE.contains(a)) acts.add(a);
@@ -184,13 +194,16 @@ public final class RollbackEngine {
 
         Query rq = q.copy();
         rq.actions = acts;
-        List<LogRow> rows = db.selectRows(rq, restore, 0, 0,
+        plan.web = limit > 0;
+        List<LogRow> rows = db.selectRows(rq, restore, limit > 0 ? limit + 1L : 0L, 0,
                 "(action IN ('" + Actions.PLACED + "','" + Actions.BROKE + "') OR rolled_back = ?)", List.of(restore ? 1 : 0));
+        if (limit > 0 && rows.size() > limit) { rows = new ArrayList<>(rows.subList(0, limit)); plan.truncated = true; }
 
         List<Object[]> reconCandidates = new ArrayList<>();
         Map<String, DropGroup> dropGroups = new LinkedHashMap<>();
         for (LogRow r : rows) {
             boolean used = false;
+            Object ref = null;
             String a = r.action();
             switch (a) {
                 case Actions.PLACED, Actions.BROKE -> {
@@ -207,6 +220,16 @@ public final class RollbackEngine {
                     BlockOp op = new BlockOp(r.world(), r.x(), r.y(), r.z(), target, extra, facing);
                     plan.blocks.computeIfAbsent(r.world(), k -> new LinkedHashMap<>()).put(new Pos(r.x(), r.y(), r.z()), op);
                     plan.blockRows++;
+                    if (plan.web) {
+                        String bk = bkey(r.world(), r.x(), r.y(), r.z());
+                        ref = bk;
+                        boolean broke = Actions.BROKE.equals(a);
+                        String now = restore ? (broke ? r.data() : (r.oldData() != null ? r.oldData() : AIR)) : (broke ? AIR : r.data());
+                        if (now != null) plan.expected.putIfAbsent(bk, baseId(now));
+                        String pn = r.player() == null ? "" : r.player();
+                        String prev = plan.who.putIfAbsent(bk, pn);
+                        if (prev != null && !prev.equals(pn) && plan.multi.size() < 5000) plan.multi.putIfAbsent(bk, new Object[]{r.world(), r.x(), r.y(), r.z(), prev + ", " + pn});
+                    }
                     if (!restore && Actions.BROKE.equals(a) && extra != null && containerBlock(target) && reconCandidates.size() < RECON_MAX
                             && plugin.settings().reconcileContainers()) {
                         reconCandidates.add(new Object[]{r, target, extra});
@@ -227,14 +250,18 @@ public final class RollbackEngine {
                 case Actions.PUT, Actions.TAKE -> {
                     if (r.oldExtra() == null) break;
                     boolean put = Actions.PUT.equals(a);
-                    plan.containers.add(new ContainerOp(r.world(), r.x(), r.y(), r.z(), r.oldExtra(), Math.max(1, r.amount()), restore == put));
+                    ContainerOp cop = new ContainerOp(r.world(), r.x(), r.y(), r.z(), r.oldExtra(), Math.max(1, r.amount()), restore == put);
+                    plan.containers.add(cop);
+                    ref = cop;
                     plan.containerRows++;
                     used = true;
                 }
                 case Actions.INV_ADD, Actions.INV_REMOVE -> {
                     if (r.oldExtra() == null || r.uuid() == null) break;
                     boolean added = Actions.INV_ADD.equals(a);
-                    plan.inventories.add(new InvOp(r.uuid(), r.player(), r.oldExtra(), Math.max(1, r.amount()), restore == added));
+                    InvOp iop = new InvOp(r.uuid(), r.player(), r.oldExtra(), Math.max(1, r.amount()), restore == added);
+                    plan.inventories.add(iop);
+                    ref = iop;
                     plan.inventoryRows++;
                     used = true;
                 }
@@ -244,13 +271,22 @@ public final class RollbackEngine {
                     if (respawn && r.oldExtra() == null) break;
                     if (!respawn && r.meta() == null) break;
                     String type = r.data() == null ? "?" : r.data().split(":")[0].toLowerCase(Locale.ROOT);
-                    plan.entities.add(new EntityOp(r.world(), r.x(), r.y(), r.z(), respawn, type, r.oldExtra(), r.meta()));
+                    EntityOp eop = new EntityOp(r.world(), r.x(), r.y(), r.z(), respawn, type, r.oldExtra(), r.meta());
+                    plan.entities.add(eop);
+                    ref = eop;
                     plan.entityRows++;
                     used = true;
                 }
                 default -> {  }
             }
-            if (used) { plan.rowIds.add(r.id()); plan.rows++; }
+            if (used) {
+                plan.rowIds.add(r.id());
+                plan.rows++;
+                if (plan.web) {
+                    plan.rowRefs.add(ref);
+                    plan.byPlayer.merge(r.player() == null || r.player().isEmpty() ? "?" : r.player(), 1, Integer::sum);
+                }
+            }
         }
         Set<Long> planned = new HashSet<>(plan.rowIds);
         Set<Long> reconUsed = new HashSet<>();
@@ -392,6 +428,14 @@ public final class RollbackEngine {
         }
     }
 
+    /** Set by the web agent: the live map is told which chunks a rollback changed. */
+    static volatile WebMap MAP_TOUCH;
+
+    private static void touch(String world, int x, int z) {
+        WebMap m = MAP_TOUCH;
+        if (m != null) m.touched(world, x >> 4, z >> 4);
+    }
+
     private void stepBlock(BlockOp op, Stats st, boolean dry, Plan inverse) {
         ServerLevel w = Mc.level(op.world());
         if (w == null) { st.worldMissing++; return; }
@@ -419,6 +463,7 @@ public final class RollbackEngine {
                 Mc.setState(w, pos, target);
                 if (op.extra() != null) Mc.restoreBlockEntity(w, pos, target, op.extra());
             });
+            touch(op.world(), op.x(), op.z());
         } catch (Exception ex) {
             st.blockFailed++;
             if (!dry) plugin.getLogger().warning("Could not apply block at " + op.x() + "," + op.y() + "," + op.z() + ": " + ex.getMessage());
@@ -440,6 +485,7 @@ public final class RollbackEngine {
         inverse.blocks.computeIfAbsent(op.world(), k -> new LinkedHashMap<>()).put(new Pos(op.x(), op.y(), op.z()),
                 new BlockOp(op.world(), op.x(), op.y(), op.z(), cur, null, existing == null ? wantFacing : FrameState.facingOf(cur)));
         Hooks.suppress(() -> FrameState.apply(w, op.x(), op.y(), op.z(), op.data(), wantFacing));
+        touch(op.world(), op.x(), op.z());
     }
 
     private void stepContainer(ContainerOp op, Stats st, boolean dry, Plan inverse) {
@@ -910,11 +956,12 @@ public final class RollbackEngine {
                     tags.remove("preview");
                     q.tags = tags;
                     plugin.getLogger().warning("[Recovery] Unfinished " + (en.restore() ? "restore" : "rollback") + " by " + en.actor() + " found - resuming.");
-                    Plan plan = buildPlan(q, en.restore());
+                    Plan plan = buildPlan(q, en.restore(), en.actor() != null && en.actor().startsWith("web:") ? WebRollback.MAX_CHANGES : 0);
                     if (plan.rows == 0 || plan.size() == 0) { plugin.journal().finish(en.id()); continue; }
                     int from = en.done();
                     Sched.main(() -> {
                         Sender console = Sender.console();
+                        if (webResume(plan, en, from)) return;
                         drive(plan, false, en.id(), from, (st, inverse) -> {
                             db.markRolledBack(plan.rowIds, !plan.restore);
                             plugin.journal().finish(en.id());
@@ -937,6 +984,385 @@ public final class RollbackEngine {
         Pager.send(out, title, List.of(), lines, 1, extra);
     }
 
+    // ---------- dashboard (web) ----------
+
+    private static final String WORLD_MISSING = "\u0000world";
+    private static final int WEB_CONFLICT_SCAN = 3000;
+    private static final int WEB_CONFLICTS = 200;
+    private static final int WEB_SAMPLE = 20;
+
+    private static String baseId(String s) {
+        if (s == null) return null;
+        int i = s.indexOf('[');
+        return i < 0 ? s : s.substring(0, i);
+    }
+
+    /** The world as it appears in conflict keys: no colon and no bar (the dashboard splits keys at colons), at most 64 characters. */
+    private static String wk(String world) {
+        if (world == null) return "";
+        String w = world.replace(':', '/').replace('|', '_');
+        return w.length() > 64 ? w.substring(0, 64) : w;
+    }
+
+    /** Identifies one block position in conflicts and skips: world:x:y:z. */
+    private static String bkey(String world, int x, int y, int z) { return wk(world) + ":" + x + ":" + y + ":" + z; }
+
+    private WebRollback webRollback() {
+        WebAgent w = plugin.web();
+        return w == null ? null : w.rollback();
+    }
+
+    private void onMain(Runnable r) { Sched.main(r); }
+
+    /** Calls tick every server tick until it returns true. */
+    private void tickLoop(java.util.function.BooleanSupplier tick) {
+        Sched.Handle[] self = new Sched.Handle[1];
+        self[0] = Sched.timer(1L, 1L, () -> {
+            if (tick.getAsBoolean()) self[0].cancel();
+        });
+    }
+
+    /** The block that is there now WITHOUT loading anything: null if its chunk is not loaded, WORLD_MISSING if the world is not. Server thread only. */
+    private String loadedBlock(String world, int x, int y, int z) {
+        ServerLevel level = Mc.level(world);
+        if (level == null) return WORLD_MISSING;
+        BlockPos pos = new BlockPos(x, y, z);
+        if (!level.hasChunkAt(pos)) return null;
+        return baseId(Mc.stateString(level.getBlockState(pos)));
+    }
+
+    /** The block that is there now; this loads the chunk, just as the rollback itself does when it changes the block. */
+    private String currentBlock(String world, int x, int y, int z) {
+        ServerLevel level = Mc.level(world);
+        return level == null ? null : baseId(Mc.stateString(level.getBlockState(new BlockPos(x, y, z))));
+    }
+
+    /** Dashboard preview: what a rollback would change. Nothing is changed and no chunk is loaded. Blocks, so call it off the server thread. */
+    @Override
+    public Map<String, Object> preview(Query q, boolean restore, int max) throws Exception {
+        Plan plan = db.call(() -> { db.flushNow(); return buildPlan(q, restore, max); });
+        int blocks = 0;
+        Set<String> chunkSet = new HashSet<>();
+        Map<String, Integer> perWorld = new TreeMap<>();
+        List<Object[]> checks = new ArrayList<>();
+        List<Map<String, Object>> sample = new ArrayList<>();
+        for (Map.Entry<String, Map<Pos, BlockOp>> e : plan.blocks.entrySet()) {
+            String w = e.getKey();
+            blocks += e.getValue().size();
+            perWorld.merge(w, e.getValue().size(), Integer::sum);
+            for (Map.Entry<Pos, BlockOp> b : e.getValue().entrySet()) {
+                Pos pos = b.getKey();
+                chunkSet.add(w + "|" + (pos.x() >> 4) + "|" + (pos.z() >> 4));
+                String key = bkey(w, pos.x(), pos.y(), pos.z());
+                if (sample.size() < WEB_SAMPLE) {
+                    Map<String, Object> s = new LinkedHashMap<>();
+                    s.put("w", w); s.put("x", pos.x()); s.put("y", pos.y()); s.put("z", pos.z());
+                    s.put("from", plan.expected.getOrDefault(key, "?"));
+                    s.put("to", baseId(b.getValue().data()));
+                    s.put("by", plan.who.getOrDefault(key, ""));
+                    sample.add(s);
+                }
+                if (checks.size() < WEB_CONFLICT_SCAN) checks.add(new Object[]{w, pos.x(), pos.y(), pos.z(), key});
+            }
+        }
+        for (ContainerOp c : plan.containers) {
+            perWorld.merge(c.world(), 1, Integer::sum);
+            chunkSet.add(c.world() + "|" + (c.x() >> 4) + "|" + (c.z() >> 4));
+        }
+        for (EntityOp en : plan.entities) {
+            perWorld.merge(en.world(), 1, Integer::sum);
+            chunkSet.add(en.world() + "|" + (en.x() >> 4) + "|" + (en.z() >> 4));
+        }
+
+        List<Map<String, Object>> conflicts = new ArrayList<>();
+        for (Map.Entry<String, Object[]> m : plan.multi.entrySet()) {
+            if (conflicts.size() >= WEB_CONFLICTS / 2) break;
+            Object[] v = m.getValue();
+            Map<String, Object> c = new LinkedHashMap<>();
+            c.put("key", m.getKey()); c.put("kind", "multiple_players"); c.put("world", v[0]);
+            c.put("x", v[1]); c.put("y", v[2]); c.put("z", v[3]); c.put("expected", ""); c.put("found", ""); c.put("by", v[4]);
+            conflicts.add(c);
+        }
+        List<Map<String, Object>> found = new ArrayList<>();
+        int[] counts = new int[2]; // checked, not loaded
+        boolean verified = true;
+        if (!checks.isEmpty() || !perWorld.isEmpty()) {
+            java.util.concurrent.CompletableFuture<Object> done = new java.util.concurrent.CompletableFuture<>();
+            Set<String> worldNames = new LinkedHashSet<>(perWorld.keySet());
+            onMain(() -> {
+                try {
+                    for (String w : worldNames) {
+                        if (WORLD_MISSING.equals(loadedBlock(w, 0, 0, 0))) {
+                            Map<String, Object> c = new LinkedHashMap<>();
+                            c.put("key", "world:" + wk(w)); c.put("kind", "world:" + wk(w)); c.put("world", w);
+                            c.put("x", 0); c.put("y", 0); c.put("z", 0); c.put("expected", ""); c.put("found", ""); c.put("by", "");
+                            found.add(c);
+                        }
+                    }
+                    for (Object[] ck : checks) {
+                        counts[0]++;
+                        String w = (String) ck[0];
+                        String cur = loadedBlock(w, (int) ck[1], (int) ck[2], (int) ck[3]);
+                        if (cur == null) { counts[1]++; continue; }
+                        if (WORLD_MISSING.equals(cur)) continue;
+                        String exp = plan.expected.get((String) ck[4]);
+                        if (exp != null && !exp.equals(cur) && found.size() + conflicts.size() < WEB_CONFLICTS) {
+                            Map<String, Object> c = new LinkedHashMap<>();
+                            c.put("key", ck[4]); c.put("kind", "block"); c.put("world", w);
+                            c.put("x", ck[1]); c.put("y", ck[2]); c.put("z", ck[3]);
+                            c.put("expected", exp); c.put("found", baseId(cur)); c.put("by", plan.who.getOrDefault((String) ck[4], ""));
+                            found.add(c);
+                        }
+                    }
+                    done.complete(null);
+                } catch (Throwable t) {
+                    done.completeExceptionally(t);
+                }
+            });
+            try {
+                done.get(20, java.util.concurrent.TimeUnit.SECONDS);
+                conflicts.addAll(found);
+            } catch (Exception e) {
+                verified = false;
+            }
+        }
+
+        int total = plan.size();
+        List<Map.Entry<String, Integer>> pl = new ArrayList<>(plan.byPlayer.entrySet());
+        pl.sort((a, b) -> Integer.compare(b.getValue(), a.getValue()));
+        List<Map<String, Object>> players = new ArrayList<>();
+        for (int i = 0; i < Math.min(20, pl.size()); i++) {
+            Map<String, Object> o = new LinkedHashMap<>();
+            o.put("p", pl.get(i).getKey()); o.put("n", pl.get(i).getValue());
+            players.add(o);
+        }
+        List<Map<String, Object>> worlds = new ArrayList<>();
+        for (Map.Entry<String, Integer> e : perWorld.entrySet()) {
+            Map<String, Object> o = new LinkedHashMap<>();
+            o.put("w", e.getKey()); o.put("n", e.getValue());
+            worlds.add(o);
+        }
+        Map<String, Object> by = new LinkedHashMap<>();
+        by.put("blocks", blocks);
+        by.put("containers", plan.containers.size());
+        by.put("entities", plan.entities.size());
+        long perSecond = Math.max(1L, plugin.settings().rollbackBudgetMs()) * 200L;
+        Map<String, Object> out = new LinkedHashMap<>();
+        out.put("total", total);
+        out.put("chunks", chunkSet.size());
+        out.put("est_seconds", total == 0 ? 0 : Math.max(1L, total / perSecond));
+        out.put("truncated", plan.truncated);
+        out.put("by", by);
+        out.put("players", players);
+        out.put("worlds", worlds);
+        out.put("sample", sample);
+        out.put("conflicts", conflicts);
+        out.put("conflicts_checked", verified ? counts[0] : 0);
+        out.put("conflicts_unloaded", verified ? counts[1] : 0);
+        return out;
+    }
+
+    /** Dashboard run: plans in the background (database thread), then works through the plan on the server thread like /up rollback does. */
+    @Override
+    public void start(Query q, boolean restore, int max, WebRollback.Run run) {
+        db.submit(() -> {
+            try {
+                db.flushNow();
+                Plan plan = buildPlan(q, restore, max);
+                if (run.cancelled()) {
+                    run.finish("cancelled", "", List.of(), null);
+                    flushWeb();
+                    return;
+                }
+                int planned = plan.size();
+                if (plan.rows == 0 || planned == 0) {
+                    run.begin(0);
+                    Map<String, Object> res = new LinkedHashMap<>();
+                    res.put("note", "No matching log entries.");
+                    run.finish("done", "", List.of(), res);
+                    flushWeb();
+                    return;
+                }
+                int preSkipped = applySkips(plan, run);
+                run.begin(planned);
+                onMain(() -> {
+                    long jid = plugin.journal().begin("web:" + run.id() + ":" + run.actor(), plan.restore, plan.query, plan.size());
+                    webRun(plan, run, planned, preSkipped, jid, 0);
+                });
+            } catch (Exception e) {
+                plugin.getLogger().warning("Dashboard rollback failed: " + e.getMessage());
+                run.finish("failed", "The server could not plan the run (see the server log).", List.of(), null);
+                flushWeb();
+            }
+        });
+    }
+
+    private void flushWeb() {
+        WebRollback wr = webRollback();
+        if (wr != null) wr.flush();
+    }
+
+    /** Removes what the dashboard user chose to skip (single blocks, whole worlds). Returns how many changes were removed. */
+    private int applySkips(Plan plan, WebRollback.Run run) {
+        if (!run.hasSkips()) return 0;
+        int before = plan.size();
+        for (Iterator<Map.Entry<String, Map<Pos, BlockOp>>> it = plan.blocks.entrySet().iterator(); it.hasNext(); ) {
+            Map.Entry<String, Map<Pos, BlockOp>> e = it.next();
+            String w = e.getKey();
+            String wkey = "world:" + wk(w);
+            if (run.skipsKind(wkey) || run.skipsKey(wkey)) { it.remove(); continue; }
+            boolean multi = run.skipsKind("multiple_players");
+            e.getValue().entrySet().removeIf(b -> {
+                String key = bkey(w, b.getKey().x(), b.getKey().y(), b.getKey().z());
+                return run.skipsKey(key) || (multi && plan.multi.containsKey(key));
+            });
+            if (e.getValue().isEmpty()) it.remove();
+        }
+        plan.containers.removeIf(c -> run.skipsKind("world:" + wk(c.world())) || run.skipsKey("world:" + wk(c.world())));
+        plan.entities.removeIf(en -> run.skipsKind("world:" + wk(en.world())) || run.skipsKey("world:" + wk(en.world())));
+        return Math.max(0, before - plan.size());
+    }
+
+    private boolean webConflict(Plan plan, BlockOp b) {
+        String exp = plan.expected.get(bkey(b.world(), b.x(), b.y(), b.z()));
+        if (exp == null) return false;
+        String cur = currentBlock(b.world(), b.x(), b.y(), b.z());
+        return cur != null && !exp.equals(cur);
+    }
+
+    private static int webSkipped(Stats st, int preSkipped, int runtimeSkipped) {
+        return preSkipped + runtimeSkipped + st.blockUnchanged + st.containerSkipped + st.entitySkipped + st.worldMissing;
+    }
+
+    /** The log entries whose change was really made (the first opsDone steps of the plan). Only these get flagged as rolled back. */
+    private List<Long> doneRows(Plan plan, List<Op> ops, int opsDone) {
+        int n = Math.min(opsDone, ops.size());
+        if (plan.rowRefs.size() != plan.rowIds.size()) return n >= ops.size() ? plan.rowIds : List.of();
+        Set<Object> done = Collections.newSetFromMap(new IdentityHashMap<>());
+        Set<String> doneKeys = new HashSet<>();
+        for (int i = 0; i < n; i++) {
+            Op o = ops.get(i);
+            done.add(o);
+            if (o instanceof BlockOp b) doneKeys.add(bkey(b.world(), b.x(), b.y(), b.z()));
+        }
+        List<Long> ids = new ArrayList<>();
+        for (int i = 0; i < plan.rowIds.size(); i++) {
+            Object ref = plan.rowRefs.get(i);
+            boolean ok = ref instanceof String k ? doneKeys.contains(k) : done.contains(ref);
+            if (ok) ids.add(plan.rowIds.get(i));
+        }
+        return ids;
+    }
+
+    private void webRun(Plan plan, WebRollback.Run run, int total, int preSkipped, long jid, int resumeFrom) {
+        List<Op> ops = plan.flatten();
+        int blockCount = 0;
+        for (Map<Pos, BlockOp> m : plan.blocks.values()) blockCount += m.size();
+        int prefixEnd = plan.prefix();
+        int blocksEnd = blockCount + prefixEnd;
+        Stats st = new Stats();
+        Plan inverse = new Plan(!plan.restore, plan.query);
+        long budget = Math.max(1L, plugin.settings().rollbackBudgetMs()) * 1_000_000L;
+        long started = System.currentTimeMillis();
+        boolean skipConflicts = run.skipsKind("block");
+        int[] index = {resumeFrom > 0 ? (blocksEnd == prefixEnd ? resumeFrom : prefixEnd) : 0};
+        int[] tick = {0};
+        int[] skippedNow = {0};
+        tickLoop(() -> {
+            try {
+                if (run.cancelled()) {
+                    webFinish(plan, ops, run, st, index[0], preSkipped, skippedNow[0], jid, started, true);
+                    return true;
+                }
+                if (run.paused()) {
+                    run.progress(preSkipped + index[0], webSkipped(st, preSkipped, skippedNow[0]), st.blockFailed);
+                    return false;
+                }
+                long end = System.nanoTime() + budget;
+                while (index[0] < ops.size() && System.nanoTime() < end) {
+                    Op op = ops.get(index[0]);
+                    try {
+                        if (skipConflicts && op instanceof BlockOp b && !b.frame() && webConflict(plan, b)) skippedNow[0]++;
+                        else step(op, st, false, inverse);
+                    } catch (Exception ex) {
+                        plugin.getLogger().warning("Rollback step failed: " + ex.getMessage());
+                    }
+                    index[0]++;
+                    if (index[0] == blocksEnd && resumeFrom > blocksEnd) index[0] = resumeFrom;
+                }
+                if (jid >= 0 && ++tick[0] % 10 == 0) plugin.journal().progress(jid, index[0]);
+                if (index[0] >= ops.size()) {
+                    webFinish(plan, ops, run, st, index[0], preSkipped, skippedNow[0], jid, started, false);
+                    return true;
+                }
+                run.progress(preSkipped + index[0], webSkipped(st, preSkipped, skippedNow[0]), st.blockFailed);
+                return false;
+            } catch (RuntimeException ex) {
+                plugin.getLogger().warning("Dashboard rollback stopped: " + ex);
+                try { webFinish(plan, ops, run, st, index[0], preSkipped, skippedNow[0], jid, started, true); } catch (RuntimeException ignored) { /* reported below */ }
+                run.finish("failed", "The run stopped because of an error (see the server log).", List.of(), null);
+                flushWeb();
+                return true;
+            }
+        });
+    }
+
+    private void webFinish(Plan plan, List<Op> ops, WebRollback.Run run, Stats st, int opsDone, int preSkipped, int skippedNow, long jid, long started, boolean cancelled) {
+        int done = Math.min(opsDone, ops.size());
+        run.opsDone = done;
+        db.markRolledBack(doneRows(plan, ops, done), !plan.restore);
+        plugin.journal().finish(jid);
+        st.millis = System.currentTimeMillis() - started;
+        List<String> errors = new ArrayList<>();
+        if (st.blockFailed > 0) errors.add(st.blockFailed + " blocks could not be changed (see the server log).");
+        if (st.worldMissing > 0) errors.add(st.worldMissing + " changes were skipped because their world is not loaded.");
+        Map<String, int[]> chunks = new HashMap<>();
+        for (int i = 0; i < done; i++) {
+            if (ops.get(i) instanceof BlockOp b) {
+                int[] c = chunks.computeIfAbsent(b.world() + "|" + (b.x() >> 4) + "|" + (b.z() >> 4), k -> new int[1]);
+                c[0]++;
+            }
+            if (chunks.size() > 20_000) break;
+        }
+        List<Map.Entry<String, int[]>> cl = new ArrayList<>(chunks.entrySet());
+        cl.sort((a, b) -> Integer.compare(b.getValue()[0], a.getValue()[0]));
+        List<Map<String, Object>> chunkList = new ArrayList<>();
+        for (int i = 0; i < Math.min(2000, cl.size()); i++) {
+            String[] p = cl.get(i).getKey().split("\\|");
+            Map<String, Object> o = new LinkedHashMap<>();
+            o.put("w", p[0]); o.put("cx", Integer.parseInt(p[1])); o.put("cz", Integer.parseInt(p[2])); o.put("n", cl.get(i).getValue()[0]);
+            chunkList.add(o);
+        }
+        Map<String, Object> result = new LinkedHashMap<>();
+        result.put("blocks_changed", st.blockChanged);
+        result.put("blocks_unchanged", st.blockUnchanged);
+        result.put("blocks_failed", st.blockFailed);
+        result.put("containers", st.containerDone);
+        result.put("inventories", st.invDone);
+        result.put("conflicts_skipped", skippedNow);
+        result.put("seconds", Math.round(st.millis / 100.0) / 10.0);
+        result.put("chunks", chunkList);
+        run.progress(preSkipped + done, webSkipped(st, preSkipped, skippedNow), st.blockFailed);
+        run.finish(cancelled && done < ops.size() ? "cancelled" : "done", "", errors, result);
+        flushWeb();
+        plugin.getLogger().info("[Dashboard] " + (plan.restore ? "Restore" : "Rollback") + " " + run.id() + " by " + run.actor() + " "
+                + (cancelled && done < ops.size() ? "cancelled" : "finished") + ": " + done + " of " + ops.size() + " steps, "
+                + st.blockChanged + " blocks changed.");
+    }
+
+    /** A run that the journal found unfinished after a restart and that the dashboard started: it reports to the dashboard again. */
+    private boolean webResume(Plan plan, RollbackJournal.Entry en, int from) {
+        String actor = en.actor();
+        if (actor == null || !actor.startsWith("web:")) return false;
+        String[] parts = actor.split(":", 3);
+        if (parts.length < 3) return false;
+        WebRollback wr = webRollback();
+        if (wr == null) return false;
+        WebRollback.Run run = wr.adopt(parts[1], parts[2], plan.restore, plan.size());
+        if (run == null) return false;
+        webRun(plan, run, plan.size(), 0, en.id(), from);
+        return true;
+    }
     public void startSilent(Query q, boolean restore) {
         Set<String> tags = new LinkedHashSet<>(q.tags);
         tags.add("silent");

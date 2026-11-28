@@ -40,6 +40,12 @@ log:
   ender: true
   command-blocks: true
   creative: true       # items taken from the creative inventory
+  worldedit: true      # block changes made with WorldEdit / FastAsyncWorldEdit (only used if it is installed)
+
+# WorldEdit / FastAsyncWorldEdit (optional): the block changes of its edits are logged and can be rolled back like normal changes.
+worldedit:
+  enabled: true
+  max-blocks-per-edit: 200000   # more changes in one edit are not logged (protects the server)
 
 alerts:
   watch-blocks: []
@@ -130,3 +136,25 @@ discord:
   audit-events: [rollback, restore, undo, purge, migrate-db, import-coreprotect, compact, clear]
   startup-errors: true # e.g. database not reachable
   server-name: ''      # shown in the footer of every message
+
+# Link to the UniversalProtect dashboard (see the wiki). Nothing is sent until the server is linked with /up web pair.
+web:
+  enabled: false           # only connects after /up web pair; nothing is sent before that
+  # The web dashboard is still being tested and is only available by invitation. There is no public address yet.
+  # Enter the https:// address of a dashboard you were invited to. Empty = no link.
+  url: ""
+  server-name: ""          # name shown in the dashboard when you link this server
+  share:
+    positions: false        # player positions and chunk activity (live map, heatmap)
+    feed: false             # live activity feed (block, container, kill, join ... events)
+    chat: false            # chat, command and sign text; off = only that something was said
+    map: false              # terrain around players for the live map (surface colours only)
+    worldguard: false       # name and box of the WorldGuard regions (read-only areas on the live map; only if WorldGuard is installed)
+  remote:
+    lookup: false           # administrators of the dashboard may search this server's log
+    db-info: false          # show size and row counts of the log database
+    db-maintenance: false  # let dashboard owners purge or optimize the database
+    permissions: false     # apply the permission groups handed out in the dashboard (off = never)
+    chat-send: false       # let dashboard admins write into the game chat (shown as [Web] name)
+    rollback: false        # let dashboard admins preview and run rollbacks and restores (every run is audited, at most 200000 changes per run)
+  hidden-players: []       # names that are never shown or counted (for example vanished staff)

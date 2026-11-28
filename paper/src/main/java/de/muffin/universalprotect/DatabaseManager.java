@@ -237,7 +237,11 @@ public final class DatabaseManager {
         LogEntry e;
         while ((e = queue.poll()) != null) {
             LogEntry r = fireEvent(e);
-            if (r != null) batch.add(LogRow.fromEntry(nextId.getAndIncrement(), r));
+            if (r != null) {
+                batch.add(LogRow.fromEntry(nextId.getAndIncrement(), r));
+                WebAgent web = plugin.web();
+                if (web != null) web.stats().observe(r);
+            }
         }
         if (batch.isEmpty()) return;
         try {
@@ -291,6 +295,11 @@ public final class DatabaseManager {
         if (q.worlds != null && !q.worlds.isEmpty()) {
             sb.append(" AND world IN (").append(placeholders(q.worlds.size())).append(")");
             args.addAll(q.worlds);
+        }
+        if (q.box != null) {
+            sb.append(" AND x BETWEEN ? AND ? AND z BETWEEN ? AND ?");
+            args.add(q.box[0]); args.add(q.box[2]);
+            args.add(q.box[1]); args.add(q.box[3]);
         }
         if (q.radius >= 0) {
             sb.append(" AND x BETWEEN ? AND ? AND y BETWEEN ? AND ? AND z BETWEEN ? AND ?");

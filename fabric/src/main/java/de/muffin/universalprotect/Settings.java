@@ -8,7 +8,7 @@ public final class Settings {
     public static final List<String> OPTION_KEYS = List.of(
             "log.block", "log.block-changes", "log.container", "log.items", "log.pickup", "log.interact",
             "log.signs", "log.frames", "log.chat", "log.commands", "log.kills", "log.deaths", "log.sessions",
-            "log.inventory", "log.spawns", "log.usernames", "log.trades", "log.ender", "log.command-blocks", "log.creative");
+            "log.inventory", "log.spawns", "log.usernames", "log.trades", "log.ender", "log.command-blocks", "log.creative", "log.worldedit");
 
     private volatile Map<String, Boolean> global = Map.of();
     private volatile Map<String, Map<String, Boolean>> perWorld = Map.of();
@@ -69,6 +69,23 @@ public final class Settings {
         c.addDefault("database.clickhouse.ssl", false);
         AnomalyDetector.registerDefaults(c::addDefault);
         c.addDefault("retention.aggregate-after-days", 0);
+        c.addDefault("web.enabled", false);
+        c.addDefault("web.url", "");
+        c.addDefault("web.server-name", "");
+        c.addDefault("web.share.positions", false);
+        c.addDefault("web.share.feed", false);
+        c.addDefault("web.share.chat", false);
+        c.addDefault("web.share.map", false);
+        c.addDefault("web.share.worldguard", false);
+        c.addDefault("worldedit.enabled", true);
+        c.addDefault("worldedit.max-blocks-per-edit", 200000);
+        c.addDefault("web.remote.lookup", false);
+        c.addDefault("web.remote.db-info", false);
+        c.addDefault("web.remote.db-maintenance", false);
+        c.addDefault("web.remote.permissions", false);
+        c.addDefault("web.remote.chat-send", false);
+        c.addDefault("web.remote.rollback", false);
+        c.addDefault("web.hidden-players", new ArrayList<String>());
     }
 
     public void load(UniversalProtect plugin) {

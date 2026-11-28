@@ -118,6 +118,7 @@ public final class RollbackJournal {
         put(sb, "since", q.since);
         put(sb, "until", q.until);
         put(sb, "radius", q.radius);
+        if (q.box != null) put(sb, "box", q.box[0] + "," + q.box[1] + "," + q.box[2] + "," + q.box[3]);
         put(sb, "worlds", join(q.worlds));
         put(sb, "x", q.x);
         put(sb, "y", q.y);
@@ -155,6 +156,11 @@ public final class RollbackJournal {
         q.since = Long.parseLong(m.getOrDefault("since", "0"));
         q.until = Long.parseLong(m.getOrDefault("until", "0"));
         q.radius = Integer.parseInt(m.getOrDefault("radius", "-1"));
+        String boxText = m.get("box");
+        if (boxText != null) {
+            String[] bp = boxText.split(",");
+            if (bp.length == 4) q.box = new int[]{Integer.parseInt(bp[0]), Integer.parseInt(bp[1]), Integer.parseInt(bp[2]), Integer.parseInt(bp[3])};
+        }
         q.worlds = list(m.get("worlds"));
         q.x = Integer.parseInt(m.getOrDefault("x", "0"));
         q.y = Integer.parseInt(m.getOrDefault("y", "0"));

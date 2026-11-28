@@ -2,6 +2,51 @@
 
 All notable changes. Older versions and more detail are on the [wiki](https://github.com/dev-muffin477/UniversalProtect/wiki/Changelog). Entries apply to both editions unless marked **Paper** or **Fabric**.
 
+## 2.2.0 (dashboard update)
+
+### Added
+
+- **WorldEdit support (optional):** if WorldEdit or FastAsyncWorldEdit is installed, the block changes of its edits (`//set`, `//replace`, `//paste`, brushes ...) are logged under the player who made them, marked `(worldedit)`, and can be looked up and rolled back like any other change.
+  - Nothing is needed besides installing WorldEdit; without it the plugin says so once in the console and works as before. `log.worldedit: false` switches it off (also per world), `worldedit.enabled: false` removes the hook.
+  - At most `worldedit.max-blocks-per-edit` (default 200000) changes of one edit are logged. Contents of containers and signs are not part of these entries.
+- **WorldGuard regions in the dashboard (Paper, optional):** with WorldGuard installed the plugin sends the name and box of every region to the dashboard, where they appear as read-only areas on the live map and can be picked as a region for lookups, rollbacks and the region analysis. Switch it off with `web.share.worldguard: false`.
+- **Joins and quits show up in the dashboard at once:** the player list of the live map and the live chat are refreshed within about a second of a join or a quit (at most once per second).
+
+- **Rollback Center for the web dashboard (`web.remote.rollback`, default off):** administrators of the dashboard can preview, start, pause, resume and cancel rollbacks and restores of a linked server, and undo a finished one.
+  - The work is done by the same engine as `/up rollback` and `/up restore` (same safety rules, same tick budget), so the result is the same as in the game. The plugin checks every parameter again itself, accepts at most 200000 changes per run and two runs at a time, and writes every start, pause, resume and cancel to the staff audit log.
+  - The preview changes nothing and loads no chunks. It shows the number of changes, chunks and players, a sample, and conflicts: blocks that are no longer in the state the log expects, positions that were changed by several of the players in the selection, and worlds that are not loaded. Only chunks that are already loaded are checked (the number of checked and unchecked blocks is reported); the conflict kind "entity is gone" is not detected by the plugin.
+  - Cancelling stops the run; only the log entries whose change was really made are marked as rolled back. A run that was cut short by a server restart is resumed from the journal and reports to the dashboard again.
+  - New log filter: an area on x and z (`Query.box`), also kept in the recovery journal.
+  - Switch it on with `web.remote.rollback: true` in `config.yml` and run `/up reload`. `/up web status` shows the state.
+- **Player profile for the web dashboard:** the dashboard can ask for the materials a player broke and placed and for the containers they used (with the other players who used the same containers), for the last 1 to 90 days. It needs `web.remote.lookup` and reads at most the newest 50000 block entries and 20000 container entries.
+- **Write to the game chat from the dashboard (`web.remote.chat-send`, default off):** administrators of the dashboard can send messages into the game chat of a linked server. They appear as `[Web] <dashboard name>: <text>` and are shown as plain text, so players see exactly what was typed.
+  - The plugin checks every message again itself: section signs (colour codes), control and format characters are removed, whitespace is collapsed, the length is limited to 256 characters and at most 15 messages per minute are accepted.
+  - The name shown in the game is the signed-in dashboard account, never something the browser sends. Every message is written to the staff audit log (`dashboard chat`).
+  - Switch it on with `web.remote.chat-send: true` in `config.yml` and run `/up reload`. `/up web status` shows the state.
+
+### Changed
+
+- **Dashboard link is off by default:** `web.enabled`, all `web.share.*` and all `web.remote.*` switches are `false` and `web.url` is empty. Set your own `https://` address and switch on only what you want, then run `/up web pair`.
+- **Messages written from the dashboard are logged:** a message sent with `web.remote.chat-send` is stored like any other chat message (as `[Web] <dashboard name>`). It shows up in the live chat, in the activity feed, in `/up lookup` and in dashboard lookups, and stays there as long as the chat log is kept. It follows `log.chat`.
+
+## 2.2.0
+
+### Added
+
+- **Dashboard link (`/up web`):** connect the server to the UniversalProtect dashboard to see status, live map, activity feed, statistics, player and region insights, a log lookup, database information and an always up-to-date command reference in the browser. `web.enabled` is on by default, but nothing is sent until the server is linked with `/up web pair`.
+  - `/up web pair` shows a one-time code that an administrator of the dashboard enters on the website. `/up web status` shows the state, `/up web unlink` removes the link and the stored token.
+  - The server only opens outgoing HTTPS connections. No port has to be opened, and the dashboard can never reach into the server by itself.
+  - The access token is stored in `web-token` (readable only by the server's user), is bound to the configured address and is never logged. Plain `http://` is refused (except for localhost) and redirects are not followed.
+  - IP addresses are never sent. Chat, command and sign text is only shared with `web.share.chat: true`.
+  - `web.share` and `web.remote` switch what is shared and which requests the dashboard may send (log lookup, database information, database maintenance). The plugin checks every request again itself. Staff audit entries are never shared.
+  - `web.hidden-players` lists names that are never shown or counted, for example vanished staff.
+  - New permission `universalprotect.web` (default: operators) for `/up web`.
+- **Live map data (`web.share.map`, default on):** while the server is linked, the surface colours of the chunks around players (and of chunks where blocks changed) are sent to the dashboard, so the live map shows every block. Reading is rate limited to a few chunks per second.
+- **Finer permissions:** `universalprotect.rollback`, `.alerts`, `.investigate`, `.audit`, `.manage` and `.purge` allow single command groups. `universalprotect.admin` still includes all of them, so existing setups keep working. Alerts now go to everyone with `universalprotect.alerts`.
+- **Permission groups from the dashboard (`web.remote.permissions`, default off):** owners of the dashboard can hand out these permissions to players and groups. Only `universalprotect.*` nodes can be granted, the state is stored in `web-perms.json` and removed again when the server is unlinked or the option is switched off.
+- **Chat in the dashboard:** chat, command and sign text is sent up to 256 characters (before: 200).
+- **Fabric:** an existing `config.yml` gets the new `web:` section appended on the first start.
+
 ## 2.1.3
 
 ### Fixed

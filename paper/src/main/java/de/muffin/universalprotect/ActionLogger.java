@@ -121,6 +121,14 @@ public final class ActionLogger implements Listener {
                 l.getBlockX(), l.getBlockY(), l.getBlockZ(), oldData, oldExtra, amount, meta));
     }
 
+    /** Writes a message sent from the dashboard into the normal log as a chat entry by "[Web] name" (lookups, activity, live chat). Main thread. */
+    public void logWebChat(String from, String text) {
+        if (from == null || text == null || Bukkit.getWorlds().isEmpty()) return;
+        World w = Bukkit.getWorlds().get(0);
+        if (!on("log.chat", w)) return;
+        emit("chat", Actor.of("[Web] " + from), Actions.CHAT, text, w.getSpawnLocation(), null, null, 1, null);
+    }
+
     private void logAt(String type, Actor who, String action, String data, Location l) {
         emit(type, who, action, data, l, null, null, 1, null);
     }
@@ -137,6 +145,27 @@ public final class ActionLogger implements Listener {
     private void logPlaced(Actor who, Block b, BlockData oldData, BlockData newData) {
         if (newData.getMaterial().isAir()) return;
         emit("block", who, Actions.PLACED, newData.getAsString(), b.getLocation(), oldData.getAsString(), null, 1, null);
+    }
+
+    private static boolean isAirState(String s) {
+        return s.equals(AIR) || s.startsWith("minecraft:cave_air") || s.startsWith("minecraft:void_air");
+    }
+
+    /** A block changed by WorldEdit / FastAsyncWorldEdit. May be called from any thread. */
+    public void logWorldEdit(String name, String uuid, String[] worldIds, int x, int y, int z, String oldState, String newState) {
+        if (name == null || oldState == null || newState == null) return;
+        World w = null;
+        for (String id : worldIds) {
+            if (id == null) continue;
+            w = Bukkit.getWorld(id);
+            if (w == null && id.startsWith("minecraft:")) w = Bukkit.getWorld(id.substring(10));
+            if (w != null) break;
+        }
+        if (w == null || !on("log.worldedit", w) || !on("log.block", w)) return;
+        Actor who = new Actor(name, uuid);
+        Location l = new Location(w, x, y, z);
+        if (!isAirState(oldState)) emit("block", who, Actions.BROKE, oldState, l, oldState, null, 1, "worldedit");
+        if (!isAirState(newState)) emit("block", who, Actions.PLACED, newState, l, oldState, null, 1, "worldedit");
     }
 
     private void logChange(Actor who, Location l, String oldState, String newState) {
@@ -213,7 +242,7 @@ public final class ActionLogger implements Listener {
                 + w + " " + b.getX() + " " + b.getY() + " " + b.getZ() + "'>" + b.getX() + " " + b.getY() + " " + b.getZ() + "</click></hover>]</dark_gray>";
         for (UUID id : plugin.getAlertPlayers()) {
             Player target = Bukkit.getPlayer(id);
-            if (target != null && target.hasPermission("universalprotect.admin")) target.sendMessage(mm.deserialize(text));
+            if (target != null && target.hasPermission("universalprotect.alerts")) target.sendMessage(mm.deserialize(text));
         }
     }
 
@@ -598,7 +627,7 @@ public final class ActionLogger implements Listener {
         Player p = e.getPlayer();
         db().playerSeen(p.getUniqueId(), p.getName());
         plugin.rollback().applyPending(p);
-        if (p.hasPermission("universalprotect.admin") && !plugin.getAlertMuted().contains(p.getUniqueId())) plugin.getAlertPlayers().add(p.getUniqueId());
+        if (p.hasPermission("universalprotect.alerts") && !plugin.getAlertMuted().contains(p.getUniqueId())) plugin.getAlertPlayers().add(p.getUniqueId());
         if (on("log.sessions", p.getLocation())) logAt("session", Actor.of(p), Actions.JOIN, "Login", p.getLocation());
     }
 

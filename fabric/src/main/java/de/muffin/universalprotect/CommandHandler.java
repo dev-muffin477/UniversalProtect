@@ -7,6 +7,7 @@ import java.util.regex.Pattern;
 public final class CommandHandler {
     private static final String PERM_USE = "universalprotect.use";
     private static final String PERM_ADMIN = "universalprotect.admin";
+    private static final String PERM_WEB = "universalprotect.web";
     private static final Pattern PAGE_ARG = Pattern.compile("(\\d+)(?::(\\d+))?");
 
     private static final List<String> KEYS_LOOKUP = List.of("u:", "t:", "r:", "a:", "i:", "e:", "f:", "p:",
@@ -20,7 +21,7 @@ public final class CommandHandler {
     private static final List<String> TAGS_PURGE = List.of("#optimize", "#silent");
     private static final List<String> USER_SUBS = List.of("help", "inspect", "lookup", "near", "page", "stats", "status");
     private static final List<String> ADMIN_SUBS = List.of("rollback", "restore", "apply", "cancel", "undo", "purge", "clear",
-            "alerts", "reload", "consumer", "migrate-db", "import-coreprotect", "compact", "investigate", "timeline", "audit");
+            "alerts", "reload", "consumer", "migrate-db", "import-coreprotect", "compact", "investigate", "timeline", "audit", "web");
 
     private static volatile List<String> MATERIALS;
     private static volatile List<String> ENTITIES;
@@ -31,8 +32,30 @@ public final class CommandHandler {
 
     private static void msg(Sender s, String text) { Msg.send(s, text); }
 
-    private boolean requireAdmin(Sender s) {
+    private static final String PERM_ROLLBACK = "universalprotect.rollback";
+    private static final java.util.Map<String, String> SUB_NODES = java.util.Map.ofEntries(
+            java.util.Map.entry("rollback", PERM_ROLLBACK), java.util.Map.entry("restore", PERM_ROLLBACK), java.util.Map.entry("apply", PERM_ROLLBACK),
+            java.util.Map.entry("cancel", PERM_ROLLBACK), java.util.Map.entry("undo", PERM_ROLLBACK),
+            java.util.Map.entry("alerts", "universalprotect.alerts"),
+            java.util.Map.entry("investigate", "universalprotect.investigate"), java.util.Map.entry("timeline", "universalprotect.investigate"),
+            java.util.Map.entry("audit", "universalprotect.audit"),
+            java.util.Map.entry("purge", "universalprotect.purge"), java.util.Map.entry("clear", "universalprotect.purge"), java.util.Map.entry("compact", "universalprotect.purge"),
+            java.util.Map.entry("reload", "universalprotect.manage"), java.util.Map.entry("consumer", "universalprotect.manage"),
+            java.util.Map.entry("web", "universalprotect.web"));
+
+    /** The permission a sub-command needs: its own node, or universalprotect.admin (which includes all of them). */
+    private static boolean can(Sender s, String sub) {
+        return s.hasPermission(PERM_ADMIN) || s.hasPermission(SUB_NODES.getOrDefault(sub, PERM_ADMIN));
+    }
+
+    private static boolean canAny(Sender s) {
         if (s.hasPermission(PERM_ADMIN)) return true;
+        for (String n : SUB_NODES.values()) if (s.hasPermission(n)) return true;
+        return false;
+    }
+
+    private boolean requireAdmin(Sender s, String sub) {
+        if (can(s, sub)) return true;
         Msg.err(s, "You don't have permission for this.");
         return false;
     }
@@ -135,23 +158,23 @@ public final class CommandHandler {
             }
             case "stats" -> db.stats(sender);
             case "consumer" -> {
-                if (!requireAdmin(sender)) return;
+                if (!requireAdmin(sender, sub)) return;
                 plugin.setConsumerActive(!plugin.isConsumerActive());
                 msg(sender, "Logging: " + (plugin.isConsumerActive() ? "<green>Resumed</green>" : "<red>Paused</red>"));
             }
             case "reload" -> {
-                if (!requireAdmin(sender)) return;
+                if (!requireAdmin(sender, sub)) return;
                 plugin.reload();
                 Msg.ok(sender, "Configuration, per-world files and blacklist reloaded.");
             }
             case "alerts" -> {
-                if (!requireAdmin(sender) || !requirePlayer(sender)) return;
+                if (!requireAdmin(sender, sub) || !requirePlayer(sender)) return;
                 if (plugin.getAlertPlayers().remove(sender.key())) { plugin.getAlertMuted().add(sender.key()); msg(sender, "Alerts <red>disabled</red>."); }
                 else { plugin.getAlertMuted().remove(sender.key()); plugin.getAlertPlayers().add(sender.key()); msg(sender, "Alerts <green>enabled</green> (anomaly and ore alerts, see config.yml)."); }
             }
-            case "undo" -> { if (requireAdmin(sender)) plugin.rollback().undo(sender); }
-            case "apply" -> { if (requireAdmin(sender)) plugin.rollback().apply(sender); }
-            case "cancel" -> { if (requireAdmin(sender)) plugin.rollback().cancel(sender); }
+            case "undo" -> { if (requireAdmin(sender, sub)) plugin.rollback().undo(sender); }
+            case "apply" -> { if (requireAdmin(sender, sub)) plugin.rollback().apply(sender); }
+            case "cancel" -> { if (requireAdmin(sender, sub)) plugin.rollback().cancel(sender); }
             case "tp" -> {
                 if (args.length < 5 || !requirePlayer(sender)) return;
                 try {
@@ -193,7 +216,7 @@ public final class CommandHandler {
                 db.lookup(sender, lookupQuery(sender, p, "#global", null));
             }
             case "rollback", "restore" -> {
-                if (!requireAdmin(sender)) return;
+                if (!requireAdmin(sender, sub)) return;
                 Map<String, String> p = ParamUtils.parseArgs(args);
                 if (!validate(sender, p, true)) return;
                 if (!sender.isPlayer() && !p.containsKey("r")) {
@@ -203,15 +226,15 @@ public final class CommandHandler {
                 plugin.rollback().start(sender, lookupQuery(sender, p, p.getOrDefault("tags", "").contains("#command") ? "#global" : "10", null), sub.equals("restore"));
             }
             case "purge" -> {
-                if (!requireAdmin(sender)) return;
+                if (!requireAdmin(sender, sub)) return;
                 purge(sender, args);
             }
             case "clear" -> {
-                if (!requireAdmin(sender)) return;
+                if (!requireAdmin(sender, sub)) return;
                 clear(sender, args);
             }
             case "compact" -> {
-                if (!requireAdmin(sender)) return;
+                if (!requireAdmin(sender, sub)) return;
                 Map<String, String> p = ParamUtils.parseArgs(args);
                 long span = p.containsKey("t") ? ParamUtils.parseTime(p.get("t")) : -1;
                 if (span < 7L * 86_400_000L) {
@@ -222,12 +245,12 @@ public final class CommandHandler {
                 plugin.compactor().start(reporter(sender), span, dry);
             }
             case "import-coreprotect" -> {
-                if (!requireAdmin(sender)) return;
+                if (!requireAdmin(sender, sub)) return;
                 if (sender.isPlayer()) { Msg.err(sender, "The CoreProtect import can only be started from the console."); return; }
                 plugin.importer().start(reporter(sender), args);
             }
             case "migrate-db" -> {
-                if (!requireAdmin(sender)) return;
+                if (!requireAdmin(sender, sub)) return;
                 if (sender.isPlayer()) { Msg.err(sender, "The database migration can only be started from the console."); return; }
                 DbType target = args.length > 1 ? DbType.parse(args[1]) : null;
                 if (target == null) { Msg.err(sender, "Usage: /up migrate-db <sqlite|mysql|duckdb|clickhouse> [--full-validation]"); return; }
@@ -240,7 +263,7 @@ public final class CommandHandler {
                 Pager.show(outOf(sender), pg);
             }
             case "investigate" -> {
-                if (!requireAdmin(sender) || !requirePlayer(sender)) return;
+                if (!requireAdmin(sender, sub) || !requirePlayer(sender)) return;
                 Map<String, String> p = ParamUtils.parseArgs(args);
                 if (p.containsKey("t") && ParamUtils.parseTime(p.get("t")) < 0) { Msg.err(sender, "Invalid time. Use e.g. t:30m, t:2h, t:1d"); return; }
         net.minecraft.server.level.ServerPlayer pl = sender.player();
@@ -248,7 +271,7 @@ public final class CommandHandler {
                 plugin.investigator().investigate(outOf(sender), spot, p);
             }
             case "timeline" -> {
-                if (!requireAdmin(sender)) return;
+                if (!requireAdmin(sender, sub)) return;
                 Map<String, String> p = ParamUtils.parseArgs(args);
                 String who = args.length > 1 && !args[1].contains(":") && !args[1].matches("\\d+") ? args[1] : p.get("u");
                 if (who == null) { Msg.err(sender, "Usage: /up timeline <player|#entity> [t:<time>] [a:<actions>] [p:<page>]"); return; }
@@ -256,12 +279,30 @@ public final class CommandHandler {
                 plugin.investigator().timeline(outOf(sender), who, p);
             }
             case "audit" -> {
-                if (!requireAdmin(sender)) return;
+                if (!requireAdmin(sender, sub)) return;
                 Map<String, String> p = ParamUtils.parseArgs(args);
                 if (p.containsKey("t") && ParamUtils.parseTime(p.get("t")) < 0) { Msg.err(sender, "Invalid time. Use e.g. t:1d, t:7d"); return; }
                 plugin.audit().view(outOf(sender), p);
             }
+            case "web" -> web(sender, args);
             default -> sendHelp(sender);
+        }
+    }
+
+    private void web(Sender sender, String[] args) {
+        if (!sender.hasPermission(PERM_WEB)) { Msg.err(sender, "You don't have permission for this."); return; }
+        WebAgent agent = plugin.web();
+        if (agent == null) { Msg.err(sender, "The dashboard link is not available."); return; }
+        String action = args.length > 1 ? args[1].toLowerCase(Locale.ROOT) : "status";
+        switch (action) {
+            case "pair" -> agent.pair(line -> Msg.send(sender, "<gray>" + WebText.mini(line) + "</gray>"));
+            case "unlink" -> agent.unlink(line -> Msg.send(sender, "<gray>" + WebText.mini(line) + "</gray>"));
+            case "status" -> {
+                Msg.header(sender, "Dashboard");
+                for (String l : agent.statusLines()) Msg.raw(sender, " <gray>" + Msg.esc(l) + "</gray>");
+                Msg.footer(sender);
+            }
+            default -> Msg.err(sender, "Usage: /up web <pair|status|unlink>");
         }
     }
 
@@ -323,7 +364,7 @@ public final class CommandHandler {
         L.add(helpLine("/up near", "Lookup within radius 5"));
         L.add(helpLine("/up page [n[:lines]]", "Other page of the last lookup"));
         L.add(helpLine("/up stats | status", "Database statistics, size per log type / status"));
-        if (p.hasPermission(PERM_ADMIN)) {
+        if (canAny(p)) {
             L.add(helpLine("/up rollback (rb) <params>", "Roll back (needs t:), #preview first, #command = /fill etc."));
             L.add(helpLine("/up restore (rs) <params>", "Re-apply rolled back changes"));
             L.add(helpLine("/up apply | cancel", "Confirm or discard a #preview"));
@@ -337,6 +378,7 @@ public final class CommandHandler {
             L.add(helpLine("/up timeline <player|#entity> [t:24h] [a:...]", "Chronological activity of a player"));
             L.add(helpLine("/up audit [t:7d] [u:<staff>]", "Staff action log (rollbacks, purges, settings, investigations)"));
             L.add(helpLine("/up alerts | reload | consumer", "Ore and anomaly alerts / reload config / pause logging"));
+            L.add(helpLine("/up web <pair|status|unlink>", "Link this server to the dashboard (web.enabled in config.yml)"));
         }
         L.add("");
         L.add(" <gray>Params:</gray> <white>u:|user:  t:|time:  r:|radius:  a:|action:  i:|include:  e:|exclude:  f:|filter:  p:|page:</white>");
@@ -367,9 +409,9 @@ public final class CommandHandler {
         try {
             boolean audited = false;
             if (AUDITED.contains(sub)) {
-                audited = sender.hasPermission(PERM_ADMIN);
+                audited = can(sender, sub);
             } else if (sub.equals("investigate")) {
-                audited = sender.hasPermission(PERM_ADMIN);
+                audited = can(sender, sub);
             } else if (sub.equals("lookup") || sub.equals("near") || sub.equals("timeline")) {
                 Map<String, String> p = ParamUtils.parseArgs(args);
                 String target = sub.equals("timeline") && args.length > 1 && !args[1].contains(":") && !args[1].startsWith("#") ? args[1] : p.get("u");
@@ -455,27 +497,32 @@ public final class CommandHandler {
 
         if (args.length == 1) {
             List<String> subs = new ArrayList<>(USER_SUBS);
-            if (sender.hasPermission(PERM_ADMIN)) subs.addAll(ADMIN_SUBS);
+            for (String n : ADMIN_SUBS) if (can(sender, n)) subs.add(n);
             List<String> out = new ArrayList<>();
             for (String s : subs) if (s.startsWith(lastLower)) out.add(s);
             return out;
         }
 
         String sub = canonicalSub(args[0].toLowerCase(Locale.ROOT));
-        if (sub.equals("import-coreprotect") && sender.hasPermission(PERM_ADMIN)) {
+        if (sub.equals("import-coreprotect") && can(sender, sub)) {
             List<String> out = new ArrayList<>();
             if (args.length == 2) { for (String n : List.of("sqlite", "mysql")) if (n.startsWith(lastLower)) out.add(n); }
             else for (String n : List.of("--items", "--force", "--prefix=co_")) if (n.startsWith(lastLower)) out.add(n);
             return out;
         }
-        if (sub.equals("migrate-db") && sender.hasPermission(PERM_ADMIN)) {
+        if (sub.equals("migrate-db") && can(sender, sub)) {
             List<String> out = new ArrayList<>();
             if (args.length == 2) { for (String n : DbType.NAMES) if (n.startsWith(lastLower)) out.add(n); }
             else if ("--full-validation".startsWith(lastLower)) out.add("--full-validation");
             return out;
         }
 
-        if (sub.equals("timeline") && args.length == 2 && sender.hasPermission(PERM_ADMIN)) {
+        if (sub.equals("web") && sender.hasPermission(PERM_WEB)) {
+            List<String> out = new ArrayList<>();
+            if (args.length == 2) { for (String n : List.of("pair", "status", "unlink")) if (n.startsWith(lastLower)) out.add(n); }
+            return out;
+        }
+        if (sub.equals("timeline") && args.length == 2 && can(sender, sub)) {
             List<String> names = new ArrayList<>();
             for (String n : userOptions()) if (n.toLowerCase(Locale.ROOT).startsWith(lastLower)) names.add(n);
             return names;
@@ -484,27 +531,27 @@ public final class CommandHandler {
         switch (sub) {
             case "lookup", "near" -> { keys = KEYS_LOOKUP; tags = TAGS_LOOKUP; }
             case "rollback", "restore" -> {
-                if (!sender.hasPermission(PERM_ADMIN)) return List.of();
+                if (!can(sender, sub)) return List.of();
                 keys = KEYS_ROLLBACK; tags = TAGS_ROLLBACK;
             }
             case "investigate" -> {
-                if (!sender.hasPermission(PERM_ADMIN)) return List.of();
+                if (!can(sender, sub)) return List.of();
                 keys = List.of("r:", "t:", "u:"); tags = List.of();
             }
             case "timeline" -> {
-                if (!sender.hasPermission(PERM_ADMIN)) return List.of();
+                if (!can(sender, sub)) return List.of();
                 keys = List.of("t:", "a:", "p:"); tags = List.of();
             }
             case "audit" -> {
-                if (!sender.hasPermission(PERM_ADMIN)) return List.of();
+                if (!can(sender, sub)) return List.of();
                 keys = List.of("t:", "u:", "p:"); tags = List.of();
             }
             case "compact" -> {
-                if (!sender.hasPermission(PERM_ADMIN)) return List.of();
+                if (!can(sender, sub)) return List.of();
                 keys = List.of("t:"); tags = List.of("#dry");
             }
             case "clear" -> {
-                if (!sender.hasPermission(PERM_ADMIN)) return List.of();
+                if (!can(sender, sub)) return List.of();
                 if (args.length == 2) {
                     List<String> o = new ArrayList<>(LogStorage.names());
                     o.add("confirm");
@@ -517,7 +564,7 @@ public final class CommandHandler {
                 return List.of();
             }
             case "purge" -> {
-                if (!sender.hasPermission(PERM_ADMIN)) return List.of();
+                if (!can(sender, sub)) return List.of();
                 keys = KEYS_PURGE; tags = TAGS_PURGE;
             }
             default -> { return List.of(); }

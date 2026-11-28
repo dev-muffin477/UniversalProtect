@@ -36,6 +36,7 @@ public final class UniversalProtect extends JavaPlugin {
     private ActionLogger actionLogger;
     private NetworkHandler network;
     private UniversalProtectAPI api;
+    private WebAgent web;
 
     private static final int BSTATS_ID = 35314;
 
@@ -121,12 +122,24 @@ public final class UniversalProtect extends JavaPlugin {
             metrics.addCustomChart(new SimplePie("database_type",
                     () -> getConfig().getString("database.type", "duckdb")));
         }
+        try {
+            web = new WebAgent(new WebPaper(this));
+            web.start();
+        } catch (Throwable t) {
+            getLogger().warning("The dashboard link could not start: " + t);
+        }
+        startWorldEdit();
         getLogger().info("UniversalProtect " + getPluginMeta().getVersion() + " enabled.");
     }
 
     @Override
     public void onDisable() {
         if (discord != null) discord.shutdown();
+        if (web != null) web.stop();
+        if (worldEdit != null) {
+            try { WorldEditHook.uninstall(worldEdit); } catch (Throwable ignored) { /* WorldEdit is gone */ }
+            worldEdit = null;
+        }
         if (api != null) getServer().getServicesManager().unregister(api);
         if (network != null) network.unregister();
         getServer().getScheduler().cancelTasks(this);
@@ -135,6 +148,8 @@ public final class UniversalProtect extends JavaPlugin {
 
     private void onAnomaly(AnomalyDetector.Alert a) {
         discord.alert(a.player(), a.rule(), a.level(), a.label(), a.summary(), a.world(), a.x(), a.y(), a.z());
+        WebAgent webAgent = web;
+        if (webAgent != null) webAgent.stats().alert(System.currentTimeMillis(), a.level(), a.rule(), a.label(), a.summary(), a.player(), a.world(), a.x(), a.y(), a.z());
         getLogger().warning("[Anomaly] " + a.player() + " " + a.summary() + " @ " + a.world() + " " + a.x() + " " + a.y() + " " + a.z());
         String w = a.world() == null ? "" : a.world().replace("'", "");
         String text = Msg.PREFIX + "<" + a.color() + ">\u26a0 " + a.label() + "</" + a.color() + "> <green>" + Msg.esc(a.player()) + "</green> <gray>" + Msg.esc(a.summary())
@@ -144,7 +159,7 @@ public final class UniversalProtect extends JavaPlugin {
             Bukkit.getScheduler().runTask(this, () -> {
                 for (UUID id : alerts) {
                     Player target = Bukkit.getPlayer(id);
-                    if (target != null && target.hasPermission("universalprotect.admin")) target.sendMessage(Msg.MM.deserialize(text));
+                    if (target != null && target.hasPermission("universalprotect.alerts")) target.sendMessage(Msg.MM.deserialize(text));
                 }
             });
         } catch (RuntimeException ignored) {  }
@@ -165,6 +180,7 @@ public final class UniversalProtect extends JavaPlugin {
         settings.load(this);
         discord.reload(discordConf());
         blacklist.load();
+        if (web != null) web.reload();
     }
 
     public Settings settings() { return settings; }
@@ -193,7 +209,39 @@ public final class UniversalProtect extends JavaPlugin {
     public Investigator investigator() { return investigator; }
     public AnomalyDetector anomaly() { return anomaly; }
     public ActionLogger actionLogger() { return actionLogger; }
+
+    private volatile Object worldEdit;
+
+    /** True while the WorldEdit hook is active. */
+    public boolean worldEditActive() { return worldEdit != null; }
+
+    private void startWorldEdit() {
+        if (!getConfig().getBoolean("worldedit.enabled", true)) return;
+        if (getServer().getPluginManager().getPlugin("WorldEdit") == null
+                && getServer().getPluginManager().getPlugin("FastAsyncWorldEdit") == null) {
+            getLogger().info("WorldEdit is not installed: WorldEdit changes are not logged (optional).");
+            return;
+        }
+        try {
+            final int max = getConfig().getInt("worldedit.max-blocks-per-edit", 200000);
+            worldEdit = WorldEditHook.install(new WorldEditSink() {
+                @Override public void change(String name, String uuid, String[] worldIds, int x, int y, int z, String oldState, String newState) {
+                    ActionLogger l = actionLogger;
+                    if (l != null) l.logWorldEdit(name, uuid, worldIds, x, y, z, oldState, newState);
+                }
+
+                @Override public void limit(String name, int limit) {
+                    getLogger().warning("A WorldEdit edit by " + name + " changed more than " + limit + " blocks: the rest of it is not logged (worldedit.max-blocks-per-edit).");
+                }
+            }, max);
+            getLogger().info("WorldEdit found: its block changes are logged (log.worldedit).");
+        } catch (Throwable t) {
+            worldEdit = null;
+            getLogger().warning("WorldEdit was found but could not be hooked, its changes are not logged: " + t);
+        }
+    }
     public NetworkHandler network() { return network; }
+    public WebAgent web() { return web; }
 
     public boolean isConsumerActive() { return consumerActive; }
     public void setConsumerActive(boolean active) { this.consumerActive = active; }

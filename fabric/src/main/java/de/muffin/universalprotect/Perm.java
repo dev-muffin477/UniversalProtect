@@ -9,6 +9,7 @@ public final class Perm {
 
     public static boolean has(CommandSourceStack src, String node) {
         if (src.getEntity() == null) return true;
+        if (WebPerms.has(src.getEntity().getUUID().toString(), node)) return true;   // handed out in the dashboard (web.remote.permissions)
         Boolean api = fabricApi(src, node);
         if (api != null) return api;
         return vanilla(src);

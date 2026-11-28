@@ -12,12 +12,14 @@ base {
 
 repositories {
     mavenCentral()
+    maven { url = "https://maven.enginehub.org/repo/" }
 }
 
 dependencies {
     minecraft "com.mojang:minecraft:${project.minecraft_version}"
     implementation "net.fabricmc:fabric-loader:${project.loader_version}"
     implementation "net.fabricmc.fabric-api:fabric-api:${project.fabric_version}"
+    compileOnly "com.sk89q.worldedit:worldedit-core:7.3.0"
 
     implementation include("org.yaml:snakeyaml:2.2")
     implementation include("org.xerial:sqlite-jdbc:3.46.1.3")

@@ -49,6 +49,7 @@ public final class UniversalProtect implements ModInitializer {
     private Hooks hooks;
     private NetworkHandler network;
     private CommandHandler handler;
+    private WebAgent web;
 
     @Override
     public void onInitialize() {
@@ -61,6 +62,7 @@ public final class UniversalProtect implements ModInitializer {
         } catch (Exception e) {
             logger.warning("Could not write default config: " + e);
         }
+        WebFabric.ensureConfigBlock(cfgFile);
         loadConfig();
 
         handler = new CommandHandler(this);
@@ -85,6 +87,7 @@ public final class UniversalProtect implements ModInitializer {
             start();
         });
         ServerLifecycleEvents.SERVER_STOPPING.register(server -> stop());
+        ServerLifecycleEvents.SERVER_STARTED.register(server -> startWeb());
     }
 
     private void loadConfig() {
@@ -138,11 +141,57 @@ public final class UniversalProtect implements ModInitializer {
             Sched.asyncLater(1200, () -> compactor.start(Compactor.logReporter(logger), span, false));
             Sched.asyncTimer(20L * 3600 * 24, 20L * 3600 * 24, () -> compactor.start(Compactor.logReporter(logger), span, false));
         }
+        startWorldEdit();
         logger.info("UniversalProtect " + version() + " enabled.");
+    }
+
+    private volatile Object worldEdit;
+
+    /** True while the WorldEdit hook is active. */
+    public boolean worldEditActive() { return worldEdit != null; }
+
+    private void startWorldEdit() {
+        if (!config.getBoolean("worldedit.enabled", true)) return;
+        if (!net.fabricmc.loader.api.FabricLoader.getInstance().isModLoaded("worldedit")) {
+            logger.info("WorldEdit is not installed: WorldEdit changes are not logged (optional).");
+            return;
+        }
+        try {
+            final int max = config.getInt("worldedit.max-blocks-per-edit", 200000);
+            worldEdit = WorldEditHook.install(new WorldEditSink() {
+                @Override public void change(String name, String uuid, String[] worldIds, int x, int y, int z, String oldState, String newState) {
+                    Hooks h = hooks;
+                    if (h != null) h.logWorldEdit(name, uuid, worldIds, x, y, z, oldState, newState);
+                }
+
+                @Override public void limit(String name, int limit) {
+                    logger.warning("A WorldEdit edit by " + name + " changed more than " + limit + " blocks: the rest of it is not logged (worldedit.max-blocks-per-edit).");
+                }
+            }, max);
+            logger.info("WorldEdit found: its block changes are logged (log.worldedit).");
+        } catch (Throwable t) {
+            worldEdit = null;
+            logger.warning("WorldEdit was found but could not be hooked, its changes are not logged: " + t);
+        }
+    }
+
+    private void startWeb() {
+        if (!enabled) return;
+        try {
+            web = new WebAgent(new WebFabric(this));
+            web.start();
+        } catch (Throwable t) {
+            logger.warning("The dashboard link could not start: " + t);
+        }
     }
 
     private void stop() {
         enabled = false;
+        if (web != null) web.stop();
+        if (worldEdit != null) {
+            try { WorldEditHook.uninstall(worldEdit); } catch (Throwable ignored) { /* WorldEdit is gone */ }
+            worldEdit = null;
+        }
         apiInstance = null;
         Sched.shutdown();
         if (db != null) db.close();
@@ -187,6 +236,8 @@ public final class UniversalProtect implements ModInitializer {
 
     private void onAnomaly(AnomalyDetector.Alert a) {
         discord.alert(a.player(), a.rule(), a.level(), a.label(), a.summary(), a.world(), a.x(), a.y(), a.z());
+        WebAgent webAgent = web;
+        if (webAgent != null) webAgent.stats().alert(System.currentTimeMillis(), a.level(), a.rule(), a.label(), a.summary(), a.player(), a.world(), a.x(), a.y(), a.z());
         logger.warning("[Anomaly] " + a.player() + " " + a.summary() + " @ " + a.world() + " " + a.x() + " " + a.y() + " " + a.z());
         String w = a.world() == null ? "" : a.world().replace("'", "");
         String text = Msg.PREFIX + "<" + a.color() + ">\u26a0 " + a.label() + "</" + a.color() + "> <green>" + Msg.esc(a.player()) + "</green> <gray>" + Msg.esc(a.summary())
@@ -195,7 +246,7 @@ public final class UniversalProtect implements ModInitializer {
         Sched.main(() -> {
             for (UUID id : alerts) {
                 var target = Mc.player(id);
-                if (target != null && Perm.has(target.createCommandSourceStack(), "universalprotect.admin")) target.sendSystemMessage(Mini.parse(text));
+                if (target != null && Perm.has(target.createCommandSourceStack(), "universalprotect.alerts")) target.sendSystemMessage(Mini.parse(text));
             }
         });
     }
@@ -203,6 +254,7 @@ public final class UniversalProtect implements ModInitializer {
     public void reload() {
         loadConfig();
         if (blacklist != null) blacklist.load();
+        if (web != null) web.reload();
     }
 
     public void saveDatabaseType(String id) {
@@ -217,7 +269,7 @@ public final class UniversalProtect implements ModInitializer {
 
     public String version() {
         return FabricLoader.getInstance().getModContainer("universalprotect")
-                .map(c -> c.getMetadata().getVersion().getFriendlyString()).orElse("2.1.3");
+                .map(c -> c.getMetadata().getVersion().getFriendlyString()).orElse("2.2.0");
     }
 
     public static UniversalProtect get() { return instance; }
@@ -253,6 +305,7 @@ public final class UniversalProtect implements ModInitializer {
     public AnomalyDetector anomaly() { return anomaly; }
     public Hooks hooks() { return hooks; }
     public NetworkHandler network() { return network; }
+    public WebAgent web() { return web; }
 
     public boolean isConsumerActive() { return consumerActive; }
     public void setConsumerActive(boolean active) { this.consumerActive = active; }

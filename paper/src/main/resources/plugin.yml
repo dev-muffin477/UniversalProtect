@@ -2,6 +2,7 @@ name: UniversalProtect
 main: de.muffin.universalprotect.UniversalProtect
 version: ${project.version}
 api-version: '26.3'
+softdepend: [WorldEdit, FastAsyncWorldEdit, WorldGuard]
 authors: [Muffin]
 description: Block, container, entity and chat logging with rollback/restore - a full CoreProtect replacement.
 website: https://modrinth.com/plugin/universalprotect
@@ -23,10 +24,49 @@ permissions:
     description: Lookup, inspector and status
     default: op
   universalprotect.admin:
-    description: Rollback, restore, purge, reload, alerts, migrate-db
+    description: Everything below plus migrate-db and import-coreprotect
     default: op
     children:
       universalprotect.use: true
+      universalprotect.rollback: true
+      universalprotect.alerts: true
+      universalprotect.investigate: true
+      universalprotect.audit: true
+      universalprotect.manage: true
+      universalprotect.purge: true
+  universalprotect.rollback:
+    description: Roll back, restore, undo, apply and cancel
+    default: op
+    children:
+      universalprotect.use: true
+  universalprotect.alerts:
+    description: Receive and toggle ore and anomaly alerts
+    default: op
+    children:
+      universalprotect.use: true
+  universalprotect.investigate:
+    description: Investigate and timeline
+    default: op
+    children:
+      universalprotect.use: true
+  universalprotect.audit:
+    description: Read the staff audit log
+    default: op
+    children:
+      universalprotect.use: true
+  universalprotect.manage:
+    description: Reload the configuration and pause logging
+    default: op
+    children:
+      universalprotect.use: true
+  universalprotect.purge:
+    description: Purge, clear and compact the log
+    default: op
+    children:
+      universalprotect.use: true
+  universalprotect.web:
+    description: Link this server to the UniversalProtect dashboard (/up web)
+    default: op
   universalprotect.networking:
     description: Allows client mods (Watson, ShadowTrace) to receive results
     default: op
