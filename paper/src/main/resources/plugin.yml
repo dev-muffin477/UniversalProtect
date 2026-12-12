@@ -1,7 +1,7 @@
 name: UniversalProtect
 main: de.muffin.universalprotect.UniversalProtect
 version: ${project.version}
-api-version: '26.3'
+api-version: '26.4'
 softdepend: [WorldEdit, FastAsyncWorldEdit, WorldGuard]
 authors: [Muffin]
 description: Block, container, entity and chat logging with rollback/restore - a full CoreProtect replacement.

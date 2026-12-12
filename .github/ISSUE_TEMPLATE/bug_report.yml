@@ -14,7 +14,7 @@ body:
     attributes:
       label: Versions
       description: Minecraft, UniversalProtect (`/up status`) and for Fabric the Fabric Loader and Fabric API
-      placeholder: "Minecraft 26.3, UniversalProtect 2.1.0"
+      placeholder: "Minecraft 26.4, UniversalProtect 2.1.0"
     validations:
       required: true
   - type: dropdown
