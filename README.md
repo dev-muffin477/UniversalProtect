@@ -6,7 +6,7 @@
 
 A CoreProtect-style alternative for **Paper** and **Fabric**, with modern databases and live migration.
 
-![Minecraft](https://img.shields.io/badge/Minecraft-26.4-2e7d32?style=for-the-badge) ![Paper](https://img.shields.io/badge/Paper-plugin-1565c0?style=for-the-badge) ![Fabric](https://img.shields.io/badge/Fabric-mod-6d4c41?style=for-the-badge) ![Java](https://img.shields.io/badge/Java-25-37474f?style=for-the-badge) ![License](https://img.shields.io/badge/License-GPLv3-455a64?style=for-the-badge)
+![Minecraft](https://img.shields.io/badge/Minecraft-26.4.1-2e7d32?style=for-the-badge) ![Paper](https://img.shields.io/badge/Paper-plugin-1565c0?style=for-the-badge) ![Fabric](https://img.shields.io/badge/Fabric-mod-6d4c41?style=for-the-badge) ![Java](https://img.shields.io/badge/Java-25-37474f?style=for-the-badge) ![License](https://img.shields.io/badge/License-GPLv3-455a64?style=for-the-badge)
 
 [**Documentation (Wiki)**](https://github.com/dev-muffin477/UniversalProtect/wiki) · [**Changelog**](CHANGELOG.md) · [**Paper download**](https://modrinth.com/plugin/universalprotect) · [**Fabric download**](https://modrinth.com/mod/universalprotect-fabric-edition)
 
@@ -23,7 +23,7 @@ One repository, one version number, two editions with the same features. Both ru
 | Type | Plugin | Server-side mod |
 | Folder | [`paper/`](paper) | [`fabric/`](fabric) |
 | Build | Maven | Gradle (Fabric Loom) |
-| Needs | Paper 26.4 | Fabric Loader 0.20.0+ and Fabric API |
+| Needs | Paper 26.4.1 | Fabric Loader 0.20.0+ and Fabric API |
 | Install | `plugins/` | `mods/` |
 | Config | `plugins/UniversalProtect/` | `config/universalprotect/` |
 

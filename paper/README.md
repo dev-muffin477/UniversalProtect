@@ -4,7 +4,7 @@ The Paper plugin. See the [main README](../README.md) and the [wiki](https://git
 
 | | |
 | :--- | :--- |
-| Server | [Paper](https://papermc.io/) for Minecraft 26.4 |
+| Server | [Paper](https://papermc.io/) for Minecraft 26.4.1 |
 | Java | 25 |
 | Build | Maven |
 | Install | `plugins/UniversalProtect.jar`, config in `plugins/UniversalProtect/` |
