@@ -1,6 +1,6 @@
 package de.muffin.universalprotect;
 
-import com.mojang.brigadier.arguments.StringArgumentType;
+import net.minecraft.commands.arguments.StringArgument;
 import com.mojang.brigadier.builder.LiteralArgumentBuilder;
 import com.mojang.brigadier.suggestion.SuggestionsBuilder;
 import de.muffin.universalprotect.api.UniversalProtectAPI;
@@ -75,9 +75,8 @@ public final class UniversalProtect implements ModInitializer {
             for (String name : new String[]{"up", "universalprotect", "uprotect"}) {
                 LiteralArgumentBuilder<CommandSourceStack> root = Commands.literal(name)
                         .executes(ctx -> run(ctx.getSource(), ""))
-                        .then(Commands.argument("args", StringArgumentType.greedyString())
-                                .suggests((ctx, b) -> suggest(ctx.getSource(), b))
-                                .executes(ctx -> run(ctx.getSource(), StringArgumentType.getString(ctx, "args"))));
+                        .then(Commands.argument("args", StringArgument.greedyString())
+                                .executes(ctx -> run(ctx.getSource(), StringArgument.getString(ctx, "args"))));
                 dispatcher.register(root);
             }
         });

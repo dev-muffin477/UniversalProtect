@@ -9,10 +9,7 @@ import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 
-@Mixin(targets = {
-        "net.minecraft.world.entity.npc.villager.AbstractVillager",
-        "net.minecraft.world.entity.npc.AbstractVillager"
-})
+@Mixin(targets = "net.minecraft.world.entity.npc.villager.AbstractVillager")
 public abstract class TradeMixin {
     @Inject(method = "notifyTrade", at = @At("HEAD"), require = 0)
     private void up$trade(MerchantOffer offer, CallbackInfo ci) {
