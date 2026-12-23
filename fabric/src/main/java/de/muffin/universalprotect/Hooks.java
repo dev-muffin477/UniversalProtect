@@ -52,7 +52,7 @@ public final class Hooks {
 
     public enum Kind { BREAK, PLACE, USE, FIRE, ENTITY }
 
-    record Ctx(Actor who, ServerPlayer player, Kind kind, int tick) {}
+    record Ctx(Actor who, ServerPlayer player, Kind kind, int tick, String meta) {} // UP-SOURCE
 
     private record Snapshot(String world, BlockPos pos, boolean ender, List<ItemStack> items) {}
     private record Click(String world, BlockPos pos, int tick) {}
@@ -88,8 +88,11 @@ public final class Hooks {
 
     private static int tickNow() { var s = Mc.serverOrNull(); return s == null ? 0 : s.getTickCount(); }
 
-    public static void push(ServerPlayer player, Actor who, Kind kind) {
-        CTX.get().push(new Ctx(who, player, kind, tickNow()));
+    public static void push(ServerPlayer player, Actor who, Kind kind) { push(player, who, kind, null); }
+
+    /** meta: optional "by:Name" (certain) or "likely:Name" (probable) cause behind an explosion etc. */
+    public static void push(ServerPlayer player, Actor who, Kind kind, String meta) {
+        CTX.get().push(new Ctx(who, player, kind, tickNow(), meta));
     }
 
     public static void push(ServerPlayer player, Kind kind) { push(player, Actor.of(player), kind); }
@@ -130,10 +133,12 @@ public final class Hooks {
         emit(type, who, action, ItemSerializer.text(stack, amount), Mc.key(level), p, null, ItemSerializer.encodeProto(stack), amount, meta);
     }
 
-    private void logBroken(Actor who, Level level, BlockPos pos, BlockState old) {
+    private void logBroken(Actor who, Level level, BlockPos pos, BlockState old) { logBroken(who, level, pos, old, null); }
+
+    private void logBroken(Actor who, Level level, BlockPos pos, BlockState old, String meta) {
         if (old.isAir()) return;
         String s = Mc.stateString(old);
-        emit("block", who, Actions.BROKE, s, Mc.key(level), pos, s, Mc.captureBlockEntity(level, pos), 1, null);
+        emit("block", who, Actions.BROKE, s, Mc.key(level), pos, s, Mc.captureBlockEntity(level, pos), 1, meta);
     }
 
     private void logPlaced(Actor who, Level level, BlockPos pos, BlockState old, BlockState neu) {
@@ -196,7 +201,7 @@ public final class Hooks {
             case BREAK -> {
                 if (!on("log.block", level) || old.isAir()) return;
                 if (c.player() != null && plugin.settings().alertBlocks().contains(Mc.blockId(old.getBlock()))) alert(c.player(), level, p, Mc.blockId(old.getBlock()));
-                if (newEmpty) logBroken(c.who(), level, p, old);
+                if (newEmpty) logBroken(c.who(), level, p, old, c.meta());
                 else logChange(c.who(), Mc.key(level), p, Mc.stateString(old), Mc.stateString(neu));
             }
             case USE, ENTITY -> {

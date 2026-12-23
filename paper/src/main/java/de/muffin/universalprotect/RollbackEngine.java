@@ -458,6 +458,28 @@ public final class RollbackEngine implements WebRollback.Port {
         if (m != null) m.touched(world, x >> 4, z >> 4);
     }
 
+    /** Safety net: a restored container must hold at least the logged items; if not, restore once more and warn. */
+    private void verifyContainer(Block block, BlockOp op) {
+        try {
+            if (!(block.getState() instanceof Container)) return;
+            int want = 0;
+            for (ItemStack s : BlockExtras.items(op.extra())) if (s != null) want += s.getAmount();
+            if (want <= 0 || countItems(block) >= want) return;
+            BlockExtras.apply(block, op.extra());
+            int have = countItems(block);
+            if (have < want) plugin.getLogger().warning("Rollback: container at " + op.x() + "," + op.y() + "," + op.z()
+                    + " holds only " + have + " of " + want + " logged items.");
+        } catch (Exception ignored) {
+        }
+    }
+
+    private static int countItems(Block b) {
+        if (!(b.getState() instanceof Container c)) return 0;
+        int n = 0;
+        for (ItemStack s : c.getInventory().getContents()) if (s != null) n += s.getAmount();
+        return n;
+    }
+
     private void stepBlock(BlockOp op, Stats st, boolean dry, Plan inverse) {
         World w = DatabaseManager.world(op.world());
         if (w == null) { st.worldMissing++; return; }
@@ -483,6 +505,7 @@ public final class RollbackEngine implements WebRollback.Port {
                     new BlockOp(op.world(), op.x(), op.y(), op.z(), cur.getAsString(), BlockExtras.capture(block.getState()), null));
             block.setBlockData(target, false);
             if (op.extra() != null) BlockExtras.apply(block, op.extra());
+            if (op.extra() != null) verifyContainer(block, op); // UP-SOURCE
             touch(op.world(), op.x(), op.z());
         } catch (Exception ex) {
             st.blockFailed++;

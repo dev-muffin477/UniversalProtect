@@ -276,8 +276,10 @@ public final class ActionLogger implements Listener {
     public void onEntityExplode(EntityExplodeEvent e) {
         if (!on("log.block", e.getLocation())) return;
         Actor who = Actor.of("#" + e.getEntityType().name().toLowerCase(Locale.ROOT));
-        String by = null;
+        String by = null; // UP-SOURCE
         if (e.getEntity() instanceof org.bukkit.entity.TNTPrimed primed && primed.getSource() instanceof Player igniter) by = "by:" + igniter.getName();
+        else if (e.getEntity() instanceof org.bukkit.entity.Projectile proj && proj.getShooter() instanceof Player shooter) by = "by:" + shooter.getName();
+        else if (e.getEntity() instanceof org.bukkit.entity.Creeper creeper && creeper.getTarget() instanceof Player chased) by = "likely:" + chased.getName();
         Set<Block> blocks = new LinkedHashSet<>();
         for (Block b : e.blockList()) collect(b, blocks);
         for (Block b : blocks) logBroken(who, b, by);

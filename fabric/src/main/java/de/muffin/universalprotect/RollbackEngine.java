@@ -436,6 +436,28 @@ public final class RollbackEngine implements WebRollback.Port {
         if (m != null) m.touched(world, x >> 4, z >> 4);
     }
 
+    /** Safety net: a restored container must hold at least the logged items; if not, restore once more and warn. */
+    private void verifyContainer(ServerLevel w, BlockPos pos, BlockState target, BlockOp op) {
+        try {
+            if (!containerBlock(op.data())) return;
+            int want = 0;
+            for (ItemStack s : Mc.contentsOf(w, pos, op.data(), op.extra())) want += s.getCount();
+            if (want <= 0 || countItems(Mc.containerAt(w, pos)) >= want) return;
+            Hooks.suppress(() -> Mc.restoreBlockEntity(w, pos, target, op.extra()));
+            int have = countItems(Mc.containerAt(w, pos));
+            if (have < want) plugin.getLogger().warning("Rollback: container at " + op.x() + "," + op.y() + "," + op.z()
+                    + " holds only " + have + " of " + want + " logged items.");
+        } catch (Exception ignored) {
+        }
+    }
+
+    private static int countItems(Container c) {
+        if (c == null) return 0;
+        int n = 0;
+        for (int i = 0; i < c.getContainerSize(); i++) n += c.getItem(i).getCount();
+        return n;
+    }
+
     private void stepBlock(BlockOp op, Stats st, boolean dry, Plan inverse) {
         ServerLevel w = Mc.level(op.world());
         if (w == null) { st.worldMissing++; return; }
@@ -463,6 +485,7 @@ public final class RollbackEngine implements WebRollback.Port {
                 Mc.setState(w, pos, target);
                 if (op.extra() != null) Mc.restoreBlockEntity(w, pos, target, op.extra());
             });
+            if (op.extra() != null) verifyContainer(w, pos, target, op); // UP-SOURCE
             touch(op.world(), op.x(), op.z());
         } catch (Exception ex) {
             st.blockFailed++;
